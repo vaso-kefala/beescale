@@ -1,8 +1,11 @@
 #include "DHT.h"    // temp and humidity sensor
 #include "HX711.h"  // weight sensor
+#include <ArduinoJson.h>
+#include <freertos/queue.h>
 #include "MySerial.h"
 //#include "esp_attr.h"
 #include <assert.h>
+#include "transmitter.h"
 
 #define DEBUG
 
@@ -17,6 +20,10 @@
 #define LOADCELL_SCK_PIN 4
 // Control buttons
 #define BUTTON1_PIN 21
+
+#define DEVICE_TOKEN "0lhiom91ev5pbojxxh58"
+#define THINGSBOARD_HOST "18.197.25.43"
+
 
 //#define WAKEUP_PIN GPIO_NUM_35
 #include "Power.h"
@@ -44,9 +51,16 @@ DHT dht11(DHT11_PIN, DHT11);
 HX711 scale;
 bool SensorsUP = false;
 WakeupInfo wakeupInfo;
+
+// set up a queue to put AT commands in order
+#define MAX_STRING_LEN 50  // Adjust based on your needs
+QueueHandle_t stringQueue;
+
+
 //variables remembered after sleep
 RTC_DATA_ATTR int BootCount = 0;
 RTC_DATA_ATTR SleepContext sleepContext;
+
 
 
 
@@ -89,6 +103,7 @@ bool DHTRead(DHTResult& result) {
 bool HX711Read(HX711Result& result) {
   float weight = scale.get_units();
   result.single = weight;
+  return true; // TODO can we detect errors ?
 }
 
 // call this when first starting or waking up
@@ -103,7 +118,6 @@ void ResumeAfterSleep() {
 
 void setup() {
     Serial.begin(115200);
-    Serial.println("asdfasdf");
     ResumeAfterSleep();
     // prepare sensor powering pin
     pinMode(SENSOR_POWER_PIN, OUTPUT);
@@ -113,15 +127,29 @@ void setup() {
     
     // button 1
     pinMode(BUTTON1_PIN, INPUT);
+
+    // sample AT commands
+    //stringQueue = xQueueCreate(5, sizeof(char[MAX_STRING_LEN]));
+    //xQueueSend(stringQueue, "AT", portMAX_DELAY);
+    //xQueueSend(stringQueue, "AT+CPIN?", portMAX_DELAY);
+    //xQueueSend(stringQueue, "AT+CPIN=\"____\"", portMAX_DELAY);
+
 }
 
 void button1pressed() {
     int secs = 10;
-    mySerial << "sleeping tight for " << secs << " seconds..."  << endl;
+    mySerial << "sleeping for " << secs << " seconds..."  << endl;
     PutToSleep(secs);
 
-    //++bootCount;
-    // char* reason_str = get_wakeup_reason();
+    char received[MAX_STRING_LEN];
+    if (xQueueReceive(stringQueue, &received, 0)) { // do not block if no items
+      // Serial.println(received);  // Output: "Hello, ESP32!"
+      mySerial << "got next item from queue: " << received << endl;
+    }
+
+    //Serial2.println("AT");
+    //Serial2.println("AT+CPIN?");
+    //Serial2.println("AT+CPIN=\"____\"");
 }
 
 
@@ -138,27 +166,40 @@ void every100() {
 }
 
 void every1000() {
-    //mySerial << "every1000!" << endl;
-    mySerial << "heartbeat!" << endl;
+    mySerial << ".";
+}
 
+void everyMinute() {
+  mySerial << "\na minute has passed" << endl;
+
+     StaticJsonDocument<200> json_doc;
+    
     if (SensorsUP) {
       HX711Result result;
       if (HX711Read(result)) {
-        mySerial << "HX711: " << result.single << endl;
+        json_doc["weight"] = result.single;
       }
       DHTResult dht_result;
       if (DHTRead(dht_result)) {
-        mySerial << "DHT: temp: " << dht_result.tempC << ", humi: " << dht_result.humi << endl;
+        json_doc["temperature"] = dht_result.tempC;
+        json_doc["humidity"] = dht_result.humi;
       }
       
-    }
+      char json_buffer[256];
+      serializeJson(json_doc, json_buffer);
+      mySerial << "readings: " << json_buffer << endl;
+      
+      //void send_metrics(char* json_data, char* device_token, char* domain_or_ip)
+      send_metrics(json_buffer, DEVICE_TOKEN, THINGSBOARD_HOST);
+    }  
 }
 
 
 void tick() {
-    static long previous_m = millis(); // this gets called only once
+    static long previous_m = millis(); // this gets called once
     static long countdown100 = 100;
     static long countdown1000 = 1000;
+    static long countdownMinute = 60;
 
     long m = millis();
     long ellapsed = m - previous_m;
@@ -174,6 +215,11 @@ void tick() {
     if (countdown1000 < 0) {
         countdown1000 += 1000;
         every1000();
+        countdownMinute --;
+        if (countdownMinute < 0) {
+          everyMinute();
+          countdownMinute = 60;
+        }
     }
 }
 
