@@ -5,6 +5,10 @@
 #include "MySerial.h"
 //#include "esp_attr.h"
 #include <assert.h>
+
+#define DEVICE_TOKEN "534kh7m7e5q78k5kigkx"
+#define THINGSBOARD_HOST "34.71.121.113"
+#define THINGSBOARD_PORT "8080"
 #include "transmitter.h"
 
 #define DEBUG
@@ -21,8 +25,7 @@
 // Control buttons
 #define BUTTON1_PIN 21
 
-#define DEVICE_TOKEN "0lhiom91ev5pbojxxh58"
-#define THINGSBOARD_HOST "18.197.25.43"
+
 
 
 //#define WAKEUP_PIN GPIO_NUM_35
@@ -177,7 +180,7 @@ void everyMinute() {
     if (SensorsUP) {
       HX711Result result;
       if (HX711Read(result)) {
-        json_doc["weight"] = result.single;
+        json_doc["weight"] = -result.single; // for some reason this is returned negative
       }
       DHTResult dht_result;
       if (DHTRead(dht_result)) {
@@ -190,7 +193,7 @@ void everyMinute() {
       mySerial << "readings: " << json_buffer << endl;
       
       //void send_metrics(char* json_data, char* device_token, char* domain_or_ip)
-      send_metrics(json_buffer, DEVICE_TOKEN, THINGSBOARD_HOST);
+      send_metrics(json_buffer);
     }  
 }
 
@@ -199,7 +202,7 @@ void tick() {
     static long previous_m = millis(); // this gets called once
     static long countdown100 = 100;
     static long countdown1000 = 1000;
-    static long countdownMinute = 60;
+    static long countdownMinute = 20;
 
     long m = millis();
     long ellapsed = m - previous_m;
@@ -218,7 +221,7 @@ void tick() {
         countdownMinute --;
         if (countdownMinute < 0) {
           everyMinute();
-          countdownMinute = 60;
+          countdownMinute = 20;
         }
     }
 }
