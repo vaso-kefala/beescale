@@ -15,4 +15,14 @@ Install libraries needed by the application
     arduino-cli lib install "HX711 Arduino Library"
     arduino-cli lib install "Regexp"
 
+Add permissions to access serial port /dev/ttyUSB0
+
+    sudo usermod -aG dialout $USER
+
+
+### Running
+
+Chdir to the root of the project
+
+    make    
   
