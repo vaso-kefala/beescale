@@ -31,3 +31,7 @@ Chdir to the root of the project
 Setting up and troubleshooting weight sensor
 
     https://chatgpt.com/share/69a920e7-fc7c-8003-8a3f-441aaac52641
+
+Powering down SIM7000G board
+
+    https://chat.deepseek.com/share/qnu76likqov48dhdmm
