@@ -39,13 +39,20 @@ struct DHTResult {
   float tempC = 0.0f;
 };
 
-struct HX711Result {
-  float single = 0.0f;
-};
-
+#define NO_LOAD_CELL_OFFSET -9999999
 struct SleepContext {
     int bootCount = 0;
+    long loadCellOffset = NO_LOAD_CELL_OFFSET;
 };
+
+
+// functions
+void tick();
+void everyMinute();
+void every100();
+void every1000();
+float read_temperature();
+float read_humidity();
 
 
 // Globals
@@ -78,36 +85,75 @@ void StartSensors() {
 
     // initialize HX711 weight sensor
     scale.begin(LOADCELL_DOUT_PIN, LOADCELL_SCK_PIN);
+    scale.power_up();
+    delay(1000);    // give it some time
     scale.set_scale(2066.8);     // this value is obtained by calibrating the scale with known weights
-    scale.tare();
 
     SensorsUP = true;
 }
 
 void StopSensors() {
     digitalWrite(SENSOR_POWER_PIN, LOW);
+    scale.power_down();
     SensorsUP = false;
 }
 
-bool DHTRead(DHTResult& result) {
-  DHTResult r;
-  float humi = dht11.readHumidity();
-  float tempC = dht11.readTemperature();
 
-  if (isnan(humi) || isnan(tempC)) {
-    return false;
-  } 
+#define INVALID_TEMP -1000
+// returns INVALID_TEMP if unable to read from sensor or float
+float read_temperature() {
+    float tempC = dht11.readTemperature();
+    if (isnan(tempC))
+        return INVALID_TEMP;
 
-  result.humi = humi;
-  result.tempC = tempC;
-  return true;
+    return tempC;
 }
 
-bool HX711Read(HX711Result& result) {
-  float weight = scale.get_units();
-  result.single = weight;
-  return true; // TODO can we detect errors ?
+
+#define INVALID_HUMIDITY -1
+float read_humidity() {
+    float humi = dht11.readHumidity();
+    if (isnan(humi))
+        return INVALID_HUMIDITY;
+
+    return humi;
 }
+
+
+float read_weight() {
+    float weight = scale.get_units();
+    return weight;
+}
+
+
+void tick() {
+    static long previous_m = millis(); // this gets called once
+    static long countdown100 = 100;
+    static long countdown1000 = 1000;
+    static long countdownMinute = 5;
+
+    long m = millis();
+    long ellapsed = m - previous_m;
+    previous_m = m;
+
+    countdown100 -= ellapsed;
+    if (countdown100 < 0) {
+        countdown100 += 100;
+        every100();
+    }
+
+    countdown1000 -= ellapsed;
+    if (countdown1000 < 0) {
+        countdown1000 += 1000;
+        every1000();
+        countdownMinute --;
+        if (countdownMinute < 0) {
+            everyMinute();
+            countdownMinute = 5;
+        }
+    }
+}
+
 
 // call this when first starting or waking up
 void ResumeAfterSleep() {
@@ -117,7 +163,37 @@ void ResumeAfterSleep() {
     mySerial << "Waking up for the " << sleepContext.bootCount << "th time. Reason: " << wakeupInfo.reasonDescription << endl;
 
     StartSensors();
+    // if this is a "cold boot" make sure there is no weight on the sensor to properly offset
+    if (sleepContext.bootCount == 1) {
+        Serial.println("running tare()");
+        scale.tare();
+        sleepContext.loadCellOffset = scale.get_offset();
+    } else {
+        scale.set_offset(sleepContext.loadCellOffset);
+    }
+
 }
+
+
+void check_buttons() {
+    static int previous_button1status = 0;
+    // mySerial << "every100!" << endl;
+
+    int button1_status = digitalRead(BUTTON1_PIN);
+    if (previous_button1status == 1 && button1_status == 0) {
+        button1pressed();
+    }
+    previous_button1status = button1_status;
+}
+
+
+void loop() {
+    tick();
+    while (Serial2.available()) {
+        Serial.print(char(Serial2.read()));
+    }
+}
+
 
 void setup() {
     Serial.begin(115200);
@@ -125,7 +201,7 @@ void setup() {
     // prepare sensor powering pin
     pinMode(SENSOR_POWER_PIN, OUTPUT);
     StartSensors();
-    // GSM modem
+    // 'connect' with GSM modem
     Serial2.begin(115200, SERIAL_8N1, MODEM_RX_PIN, MODEM_TX_PIN);
     
     // button 1
@@ -158,14 +234,7 @@ void button1pressed() {
 
 // this gets called every 100ms
 void every100() {
-    static int previous_button1status = 0;
-    // mySerial << "every100!" << endl;
-
-    int button1_status = digitalRead(BUTTON1_PIN);
-    if (previous_button1status == 1 && button1_status == 0) {
-        button1pressed();
-    }
-    previous_button1status = button1_status;
+    check_buttons();
 }
 
 void every1000() {
@@ -173,63 +242,27 @@ void every1000() {
 }
 
 void everyMinute() {
-  mySerial << "\na minute has passed" << endl;
+    mySerial << "\na minute has passed" << endl;
+    //delay(1);  // give some time to circuit and sensors to stabilize
 
-     StaticJsonDocument<200> json_doc;
+    StaticJsonDocument<200> json_doc;
     
     if (SensorsUP) {
-      HX711Result result;
-      if (HX711Read(result)) {
-        json_doc["weight"] = -result.single; // for some reason this is returned negative
-      }
-      DHTResult dht_result;
-      if (DHTRead(dht_result)) {
-        json_doc["temperature"] = dht_result.tempC;
-        json_doc["humidity"] = dht_result.humi;
-      }
+        json_doc["weight"] = -read_weight();
+
+        float temp = read_temperature();
+        if (temp != INVALID_TEMP)
+            json_doc["temperature"] = temp;
+
+        float humidity = read_humidity();
+        if (humidity != INVALID_HUMIDITY)
+            json_doc["humidity"] = humidity;
       
-      char json_buffer[256];
-      serializeJson(json_doc, json_buffer);
-      mySerial << "readings: " << json_buffer << endl;
-      
-      //void send_metrics(char* json_data, char* device_token, char* domain_or_ip)
-      send_metrics(json_buffer);
+        char json_buffer[256];
+        serializeJson(json_doc, json_buffer);
+        mySerial << "readings: " << json_buffer << endl;
+
+        //void send_metrics(char* json_data, char* device_token, char* domain_or_ip)
+        //send_metrics(json_buffer);
     }  
-}
-
-
-void tick() {
-    static long previous_m = millis(); // this gets called once
-    static long countdown100 = 100;
-    static long countdown1000 = 1000;
-    static long countdownMinute = 20;
-
-    long m = millis();
-    long ellapsed = m - previous_m;
-    previous_m = m;
-
-    countdown100 -= ellapsed;
-    if (countdown100 < 0) {
-        countdown100 += 100;
-        every100();
-    }
-
-    countdown1000 -= ellapsed;
-    if (countdown1000 < 0) {
-        countdown1000 += 1000;
-        every1000();
-        countdownMinute --;
-        if (countdownMinute < 0) {
-          everyMinute();
-          countdownMinute = 20;
-        }
-    }
-}
-
-
-void loop() {
-  tick();
-  while (Serial2.available()) {
-    Serial.print(char(Serial2.read()));
-  }  
 }
