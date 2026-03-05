@@ -26,3 +26,8 @@ Chdir to the root of the project
 
     make    
   
+### Documentation
+
+Setting up and troubleshooting weight sensor
+
+    https://chatgpt.com/share/69a920e7-fc7c-8003-8a3f-441aaac52641
