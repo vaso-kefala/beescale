@@ -35,3 +35,5 @@ Setting up and troubleshooting weight sensor
 Powering down SIM7000G board
 
     https://chat.deepseek.com/share/qnu76likqov48dhdmm
+
+Load cell ΗΧ711 datasheet - https://grobotronics.com/images/companies/1/hx711_english.pdf?1591780009687
