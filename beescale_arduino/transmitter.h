@@ -14,7 +14,16 @@ int receive(char* buffer, int buffer_size, HardwareSerial& modem_serial, int del
   return read_count;
 }
 
-void send_command(char* command, HardwareSerial& modem_serial, char* expect_expression="", float total_delay_msec=1000) {
+/**
+ * @brief send_command
+ * @param command
+ * @param modem_serial
+ * @param expect_expression
+ * @param total_delay_msec
+ *
+ * @return 1 in case total_delay was exceeded without a match, 0 in case we got a positive matching
+ */
+int send_command(char* command, HardwareSerial& modem_serial, char* expect_expression="", float total_delay_msec=1000) {
   Serial.print("sending: ");
   Serial.println(command);
   Serial.print("expecting: ");
@@ -25,7 +34,7 @@ void send_command(char* command, HardwareSerial& modem_serial, char* expect_expr
   modem_serial.print(command);
 
   if (expect_expression == "") // nothing to do
-    return;
+    return 0;
 
 #define BUFFER_SIZE 100
 #define DEFAULT_DELAY 200
@@ -39,6 +48,7 @@ void send_command(char* command, HardwareSerial& modem_serial, char* expect_expr
   while (delayed_so_far  < total_delay_msec) {
 
     read_so_far += receive(&buffer[read_so_far], BUFFER_SIZE-read_so_far-1, modem_serial, DEFAULT_DELAY); // -1 to accomodate for the end of the string character
+    buffer[read_so_far] = 0; // mark the end of the string
     delayed_so_far += DEFAULT_DELAY;
     
     MatchState ms;
@@ -46,35 +56,23 @@ void send_command(char* command, HardwareSerial& modem_serial, char* expect_expr
     char match_result = ms.Match(expect_expression);
 
     if (match_result == REGEXP_MATCHED) {
-      Serial.print("matched expression and moving on: ");
+        mySerial << "matched expression '" << expect_expression << "'\n";
       Serial.println(expect_expression);
-      return;
+      return 0;
     } else
     if (match_result == REGEXP_NOMATCH) {
       Serial.print(".");
       continue;
     } else {
       Serial.println("MATCH ERROR. Breaking out of 'expect' loop");
-      break;
+      // break;
+      return 1;
     }
   }
 
-//
-//  while (read_count < (BUFFER_SIZE-1) && modem_serial.available()) {
-//    buffer[read_count] = char(modem_serial.read());
-//    read_count ++;
-//  }  
-//
-//  delay(sleep_msec);
-//  while (read_count < (BUFFER_SIZE-1) && modem_serial.available()) {
-//    buffer[read_count] = char(modem_serial.read());
-//    read_count ++;
-//  } 
-
-  buffer[read_so_far] = 0; // mark the end of the string
-
-  Serial.print("received: ");
-  Serial.println(buffer);
+  // delayed_so_far >= total_delay_msec
+  mySerial << "timeout expired with no match." << "Expected: " << "'" << expect_expression << "' but got '" << buffer << "'\n";
+  return 1;
 }
 
 // eg. packet: {temperature:25}
@@ -86,7 +84,13 @@ void send_metrics(char* json_data) {
   char buffer[BUFFER_SIZE];
 
   
-  send_command("AT\r", Serial2, "OK", 1000);
+  int result = send_command("AT\r", Serial2, "OK", 1000);
+  if (result != 0) {
+      Serial.println("Error. Can't talk to the modem. Plain 'AT' failed");
+      return;
+  }
+
+
   send_command("AT+COPS?\r", Serial2, "OK", 1000);
   send_command("AT+CFUN=1\r", Serial2, "OK", 1000);
   send_command("AT+CPIN?\r", Serial2, "OK", 1000);
@@ -94,8 +98,8 @@ void send_metrics(char* json_data) {
 
   send_command("AT+CPSI?\r", Serial2, "OK", 1000);
   
-  send_command("AT+CSTT=\"sensor.net\",\"\",\"\"\r", Serial2, "OK", 5000);
-  send_command("AT+CIICR\r", Serial2, "OK", 4000);
+  send_command("AT+CSTT=\"sensor.net\",\"\",\"\"\r", Serial2, "OK", 10000);
+  send_command("AT+CIICR\r", Serial2, "OK", 8000);
   send_command("AT+CIFSR\r", Serial2, "%d%d?%d?%.%d%d?%d?%.%d%d?%d?%.%d%d?%d?", 4000);  // match IP address
 
   sprintf(buffer, "AT+CIPSTART=\"TCP\",\"%s\"," THINGSBOARD_PORT "\r", THINGSBOARD_HOST);

@@ -1,3 +1,5 @@
+// #include "FreeRTOS.h"
+#include "Arduino.h"
 #include "DHT.h"    // temp and humidity sensor
 #include "HX711.h"  // weight sensor
 #include <ArduinoJson.h>
@@ -7,9 +9,9 @@
 #include <assert.h>
 
 #define DEVICE_TOKEN "534kh7m7e5q78k5kigkx"
-#define THINGSBOARD_HOST "34.71.121.113"
+#define THINGSBOARD_HOST "34.28.15.96"
 #define THINGSBOARD_PORT "8080"
-#include "transmitter.h"
+
 
 #define DEBUG
 
@@ -33,6 +35,8 @@
 
 
 MySerial mySerial(Serial);
+
+#include "transmitter.h"
 
 struct DHTResult {
   float humi = 0.0f;
@@ -130,7 +134,7 @@ void tick() {
     static long previous_m = millis(); // this gets called once
     static long countdown100 = 100;
     static long countdown1000 = 1000;
-    static long countdownMinute = 5;
+    static long countdownMinute = 30;
 
     long m = millis();
     long ellapsed = m - previous_m;
@@ -149,7 +153,7 @@ void tick() {
         countdownMinute --;
         if (countdownMinute < 0) {
             everyMinute();
-            countdownMinute = 5;
+            countdownMinute = 30;
         }
     }
 }
@@ -263,6 +267,6 @@ void everyMinute() {
         mySerial << "readings: " << json_buffer << endl;
 
         //void send_metrics(char* json_data, char* device_token, char* domain_or_ip)
-        //send_metrics(json_buffer);
+        send_metrics(json_buffer);
     }  
 }
