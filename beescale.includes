@@ -1,2 +1,11 @@
-MySerial.h
-/home/nando/.arduino15/packages/esp32/hardware/esp32/3.3.7/cores/esp32/Arduino.h
+/home/nando/include/esp32-freertos-include
+/home/nando/include/esp32-freertos-include/freertos
+/home/nando/.arduino15/packages/esp32/hardware/esp32/3.3.7/cores/esp32
+/home/nando/.arduino15/packages/esp32/hardware/esp32/3.3.7/variants/esp32
+/home/nando/.arduino15/packages/esp32/hardware/esp32/3.3.7/cores/esp32
+/home/nando/Arduino/libraries/DHT_sensor_library
+/home/nando/Arduino/libraries/Adafruit_Unified_Sensor
+/home/nando/Arduino/libraries/ArduinoJson/src
+/home/nando/Arduino/libraries/HX711_Arduino_Library/src
+/home/nando/Arduino/libraries/Regexp
+/home/nando/Projects/vaso/beescale/beescale_arduino

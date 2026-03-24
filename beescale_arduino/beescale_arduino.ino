@@ -221,18 +221,23 @@ void setup() {
 
 void button1pressed() {
     int secs = 10;
-    mySerial << "sleeping for " << secs << " seconds..."  << endl;
-    PutToSleep(secs);
+    // mySerial << "sleeping for " << secs << " seconds..."  << endl;
 
-    char received[MAX_STRING_LEN];
-    if (xQueueReceive(stringQueue, &received, 0)) { // do not block if no items
-      // Serial.println(received);  // Output: "Hello, ESP32!"
-      mySerial << "got next item from queue: " << received << endl;
+
+    int result = send_command("AT+CPOWD\r", Serial2, "OK", 5000);
+    if (result != 0) {
+        Serial.println("Error. AT+CPOWD failed");
+        return;
     }
 
-    //Serial2.println("AT");
-    //Serial2.println("AT+CPIN?");
-    //Serial2.println("AT+CPIN=\"____\"");
+
+    // PutToSleep(secs);
+
+    // char received[MAX_STRING_LEN];
+    // if (xQueueReceive(stringQueue, &received, 0)) { // do not block if no items
+    //   // Serial.println(received);  // Output: "Hello, ESP32!"
+    //   mySerial << "got next item from queue: " << received << endl;
+    // }
 }
 
 

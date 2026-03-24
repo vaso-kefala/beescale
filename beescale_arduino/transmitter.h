@@ -75,6 +75,7 @@ int send_command(char* command, HardwareSerial& modem_serial, char* expect_expre
   return 1;
 }
 
+
 // eg. packet: {temperature:25}
 void send_metrics(char* json_data) {
 
