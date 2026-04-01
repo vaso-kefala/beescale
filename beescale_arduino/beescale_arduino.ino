@@ -15,6 +15,8 @@
 
 #define DEBUG
 
+#define SLEEP_MINUTES 30
+
 #define MODEM_RX_PIN 32
 #define MODEM_TX_PIN 33
 
@@ -26,6 +28,8 @@
 #define LOADCELL_SCK_PIN 4
 // Control buttons
 #define BUTTON1_PIN 21
+// ESP32 pin connected to SIM7000G power pin
+#define SIM7000G_POWER_PIN 25
 
 
 
@@ -205,9 +209,14 @@ void setup() {
     // prepare sensor powering pin
     pinMode(SENSOR_POWER_PIN, OUTPUT);
     StartSensors();
+    // SIM7000G power key pin - hold HIGH until explicitly toggled
+    pinMode(SIM7000G_POWER_PIN, OUTPUT);
+    digitalWrite(SIM7000G_POWER_PIN, HIGH);
+
     // 'connect' with GSM modem
     Serial2.begin(115200, SERIAL_8N1, MODEM_RX_PIN, MODEM_TX_PIN);
-    
+    ModemPowerOn();
+
     // button 1
     pinMode(BUTTON1_PIN, INPUT);
 
@@ -220,24 +229,9 @@ void setup() {
 }
 
 void button1pressed() {
-    int secs = 10;
-    // mySerial << "sleeping for " << secs << " seconds..."  << endl;
-
-
-    int result = send_command("AT+CPOWD\r", Serial2, "OK", 5000);
-    if (result != 0) {
-        Serial.println("Error. AT+CPOWD failed");
-        return;
-    }
-
-
-    // PutToSleep(secs);
-
-    // char received[MAX_STRING_LEN];
-    // if (xQueueReceive(stringQueue, &received, 0)) { // do not block if no items
-    //   // Serial.println(received);  // Output: "Hello, ESP32!"
-    //   mySerial << "got next item from queue: " << received << endl;
-    // }
+    StopSensors();
+    ModemPowerOff();
+    PutToSleepMinutes(SLEEP_MINUTES);
 }
 
 
@@ -273,5 +267,9 @@ void everyMinute() {
 
         //void send_metrics(char* json_data, char* device_token, char* domain_or_ip)
         send_metrics(json_buffer);
-    }  
+    }
+
+    StopSensors();
+    ModemPowerOff();
+    PutToSleepMinutes(SLEEP_MINUTES);
 }

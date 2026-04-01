@@ -36,7 +36,7 @@ int send_command(char* command, HardwareSerial& modem_serial, char* expect_expre
   if (expect_expression == "") // nothing to do
     return 0;
 
-#define BUFFER_SIZE 100
+#define BUFFER_SIZE 500
 #define DEFAULT_DELAY 200
   char read_count = 0;
   char buffer[BUFFER_SIZE];
@@ -75,6 +75,28 @@ int send_command(char* command, HardwareSerial& modem_serial, char* expect_expre
   return 1;
 }
 
+
+void ModemPowerOff() {
+    Serial.println("Powering off SIM7000G...");
+    int result = send_command("AT+CPOWD=1\r", Serial2, "NORMAL POWER DOWN", 5000);
+    if (result != 0) {
+        Serial.println("Graceful shutdown failed, using PWRKEY");
+        digitalWrite(SIM7000G_POWER_PIN, LOW);
+        delay(1200);
+        digitalWrite(SIM7000G_POWER_PIN, HIGH);
+    }
+}
+
+void ModemPowerOn() {
+    Serial.println("Powering on SIM7000G...");
+    digitalWrite(SIM7000G_POWER_PIN, LOW);
+    delay(1000);
+    digitalWrite(SIM7000G_POWER_PIN, HIGH);
+    delay(3000);  // wait for modem to boot
+    int result = send_command("AT\r", Serial2, "OK", 5000);
+    if (result != 0)
+        Serial.println("Warning: SIM7000G not responding after power on");
+}
 
 // eg. packet: {temperature:25}
 void send_metrics(char* json_data) {
@@ -120,7 +142,7 @@ void send_metrics(char* json_data) {
   send_command(buffer, Serial2);
   sprintf(buffer, "%s\x1a", json_data);
 
-  send_command(buffer, Serial2);  
+  send_command(buffer, Serial2, "OK", 15000);
 
   
   send_command("AT+CIPCLOSE\r", Serial2, "OK", 1000);
