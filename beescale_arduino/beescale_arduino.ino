@@ -181,7 +181,6 @@ void ResumeAfterSleep() {
 
 void check_buttons() {
     static int previous_button1status = 0;
-    // mySerial << "every100!" << endl;
 
     int button1_status = digitalRead(BUTTON1_PIN);
     if (previous_button1status == 1 && button1_status == 0) {
@@ -210,13 +209,6 @@ void setup() {
     
     // button 1
     pinMode(BUTTON1_PIN, INPUT);
-
-    // sample AT commands
-    //stringQueue = xQueueCreate(5, sizeof(char[MAX_STRING_LEN]));
-    //xQueueSend(stringQueue, "AT", portMAX_DELAY);
-    //xQueueSend(stringQueue, "AT+CPIN?", portMAX_DELAY);
-    //xQueueSend(stringQueue, "AT+CPIN=\"____\"", portMAX_DELAY);
-
 }
 
 void button1pressed() {
@@ -226,13 +218,8 @@ void button1pressed() {
 
     char received[MAX_STRING_LEN];
     if (xQueueReceive(stringQueue, &received, 0)) { // do not block if no items
-      // Serial.println(received);  // Output: "Hello, ESP32!"
       mySerial << "got next item from queue: " << received << endl;
     }
-
-    //Serial2.println("AT");
-    //Serial2.println("AT+CPIN?");
-    //Serial2.println("AT+CPIN=\"____\"");
 }
 
 
