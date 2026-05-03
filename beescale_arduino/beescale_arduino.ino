@@ -229,9 +229,7 @@ void setup() {
 }
 
 void button1pressed() {
-    StopSensors();
     ModemPowerOff();
-    PutToSleepMinutes(SLEEP_MINUTES);
 }
 
 
@@ -245,31 +243,28 @@ void every1000() {
 }
 
 void everyMinute() {
-    mySerial << "\na minute has passed" << endl;
-    //delay(1);  // give some time to circuit and sensors to stabilize
+    // mySerial << "\na minute has passed" << endl;
+    // //delay(1);  // give some time to circuit and sensors to stabilize
 
-    StaticJsonDocument<200> json_doc;
+    // StaticJsonDocument<200> json_doc;
     
     if (SensorsUP) {
-        json_doc["weight"] = -read_weight();
+      //   json_doc["weight"] = -read_weight();
 
-        float temp = read_temperature();
-        if (temp != INVALID_TEMP)
-            json_doc["temperature"] = temp;
+      //   float temp = read_temperature();
+      //   if (temp != INVALID_TEMP)
+      //       json_doc["temperature"] = temp;
 
-        float humidity = read_humidity();
-        if (humidity != INVALID_HUMIDITY)
-            json_doc["humidity"] = humidity;
+      //   float humidity = read_humidity();
+      //   if (humidity != INVALID_HUMIDITY)
+      //       json_doc["humidity"] = humidity;
       
-        char json_buffer[256];
-        serializeJson(json_doc, json_buffer);
-        mySerial << "readings: " << json_buffer << endl;
+      //   char json_buffer[256];
+      //   serializeJson(json_doc, json_buffer);
+      //   mySerial << "readings: " << json_buffer << endl;
 
         //void send_metrics(char* json_data, char* device_token, char* domain_or_ip)
-        send_metrics(json_buffer);
+        // send_metrics(json_buffer);
     }
 
-    StopSensors();
-    ModemPowerOff();
-    PutToSleepMinutes(SLEEP_MINUTES);
 }

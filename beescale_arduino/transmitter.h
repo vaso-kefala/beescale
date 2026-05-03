@@ -77,25 +77,18 @@ int send_command(char* command, HardwareSerial& modem_serial, char* expect_expre
 
 
 void ModemPowerOff() {
-    Serial.println("Powering off SIM7000G...");
-    int result = send_command("AT+CPOWD=1\r", Serial2, "NORMAL POWER DOWN", 5000);
-    if (result != 0) {
-        Serial.println("Graceful shutdown failed, using PWRKEY");
-        digitalWrite(SIM7000G_POWER_PIN, LOW);
-        delay(1200);
-        digitalWrite(SIM7000G_POWER_PIN, HIGH);
-    }
+    Serial.println("Suspending SIM7000G (CFUN=0)...");
+    int result = send_command("AT+CFUN=0\r", Serial2, "OK", 10000);
+    if (result != 0)
+        Serial.println("Warning: AT+CFUN=0 failed");
 }
 
 void ModemPowerOn() {
-    Serial.println("Powering on SIM7000G...");
-    digitalWrite(SIM7000G_POWER_PIN, LOW);
-    delay(1000);
-    digitalWrite(SIM7000G_POWER_PIN, HIGH);
-    delay(3000);  // wait for modem to boot
-    int result = send_command("AT\r", Serial2, "OK", 5000);
+    Serial.println("Resuming SIM7000G (CFUN=1)...");
+    int result = send_command("AT+CFUN=1\r", Serial2, "OK", 10000);
     if (result != 0)
-        Serial.println("Warning: SIM7000G not responding after power on");
+        Serial.println("Warning: AT+CFUN=1 failed");
+    delay(3000);  // allow time for network re-registration
 }
 
 // eg. packet: {temperature:25}
