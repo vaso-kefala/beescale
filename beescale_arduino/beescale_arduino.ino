@@ -3,7 +3,6 @@
 #include "DHT.h"    // temp and humidity sensor
 #include "HX711.h"  // weight sensor
 #include <ArduinoJson.h>
-#include <freertos/queue.h>
 #include "MySerial.h"
 //#include "esp_attr.h"
 #include <assert.h>
@@ -29,15 +28,6 @@
 // HX711 circuit wiring
 #define LOADCELL_DOUT_PIN 16
 #define LOADCELL_SCK_PIN 4
-// Control buttons. Button 1 goes to 3.3V with an external pull-down (pressed = HIGH).
-// Releasing it (HIGH->LOW) puts the ESP32 in deep sleep for 10 s (see button1pressed())
-#define BUTTON1_PIN 21
-
-
-
-
-//#define WAKEUP_PIN GPIO_NUM_35
-#include "Power.h"
 
 
 MySerial mySerial(Serial);
@@ -50,7 +40,7 @@ struct DHTResult {
 };
 
 #define NO_LOAD_CELL_OFFSET -9999999
-struct SleepContext {
+struct BootContext {
     int bootCount = 0;
     long loadCellOffset = NO_LOAD_CELL_OFFSET;
 };
@@ -59,7 +49,6 @@ struct SleepContext {
 // functions
 void tick();
 void everyMinute();
-void every100();
 void every1000();
 float read_temperature();
 float read_humidity();
@@ -70,16 +59,12 @@ float read_humidity();
 DHT dht11(DHT11_PIN, DHT11);
 HX711 scale;
 bool SensorsUP = false;
-WakeupInfo wakeupInfo;
-
-// set up a queue to put AT commands in order
-#define MAX_STRING_LEN 50  // Adjust based on your needs
-QueueHandle_t stringQueue;
 
 
-//variables remembered after sleep
-RTC_DATA_ATTR int BootCount = 0;
-RTC_DATA_ATTR SleepContext sleepContext;
+// Kept in RTC memory: survives software/crash/watchdog resets, cleared on
+// power-up or EN/RST. Keeps the tare offset so a crash in the hive does not
+// re-tare with the hive's weight on the scale.
+RTC_DATA_ATTR BootContext bootContext;
 
 
 
@@ -138,19 +123,12 @@ float read_weight() {
 
 void tick() {
     static long previous_m = millis(); // this gets called once
-    static long countdown100 = 100;
     static long countdown1000 = 1000;
     static long countdownMinute = SEND_INTERVAL_SECONDS;
 
     long m = millis();
     long ellapsed = m - previous_m;
     previous_m = m;
-
-    countdown100 -= ellapsed;
-    if (countdown100 < 0) {
-        countdown100 += 100;
-        every100();
-    }
 
     countdown1000 -= ellapsed;
     if (countdown1000 < 0) {
@@ -165,34 +143,34 @@ void tick() {
 }
 
 
-// call this when first starting or waking up
-void ResumeAfterSleep() {
-    WakeupInfo wakeupInfo;
-    GetWakeupInfo(wakeupInfo);
-    sleepContext.bootCount ++;
-    mySerial << "Waking up for the " << sleepContext.bootCount << "th time. Reason: " << wakeupInfo.reasonDescription << endl;
-
-    StartSensors();
-    // if this is a "cold boot" make sure there is no weight on the sensor to properly offset
-    if (sleepContext.bootCount == 1) {
-        Serial.println("running tare()");
-        scale.tare();
-        sleepContext.loadCellOffset = scale.get_offset();
-    } else {
-        scale.set_offset(sleepContext.loadCellOffset);
+const char* reset_reason_text(esp_reset_reason_t reason) {
+    switch (reason) {
+        case ESP_RST_POWERON:  return "power-on / EN button";
+        case ESP_RST_SW:       return "software restart";
+        case ESP_RST_PANIC:    return "crash (panic)";
+        case ESP_RST_INT_WDT:
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT:      return "watchdog";
+        case ESP_RST_BROWNOUT: return "brownout (supply voltage dropped)";
+        default:               return "other";
     }
-
 }
 
+// call this on every boot: powers the sensors and tares the scale on a cold boot,
+// otherwise restores the tare offset kept in RTC memory
+void StartUp() {
+    bootContext.bootCount ++;
+    mySerial << "Boot #" << bootContext.bootCount << ". Reset reason: " << reset_reason_text(esp_reset_reason()) << endl;
 
-void check_buttons() {
-    static int previous_button1status = 0;
-
-    int button1_status = digitalRead(BUTTON1_PIN);
-    if (previous_button1status == 1 && button1_status == 0) {
-        button1pressed();
+    StartSensors();
+    // on a cold boot there must be no weight on the scale, so the zero is correct
+    if (bootContext.bootCount == 1) {
+        Serial.println("running tare()");
+        scale.tare();
+        bootContext.loadCellOffset = scale.get_offset();
+    } else {
+        scale.set_offset(bootContext.loadCellOffset);
     }
-    previous_button1status = button1_status;
 }
 
 
@@ -206,31 +184,11 @@ void loop() {
 
 void setup() {
     Serial.begin(115200);
-    // prepare sensor powering pin before ResumeAfterSleep() powers the sensors and tares
+    // prepare sensor powering pin before StartUp() powers the sensors and tares
     pinMode(SENSOR_POWER_PIN, OUTPUT);
-    ResumeAfterSleep();  // also calls StartSensors()
+    StartUp();  // also calls StartSensors()
     // 'connect' with GSM modem
     Serial2.begin(115200, SERIAL_8N1, MODEM_RX_PIN, MODEM_TX_PIN);
-    
-    // button 1
-    pinMode(BUTTON1_PIN, INPUT);
-}
-
-void button1pressed() {
-    int secs = 10;
-    mySerial << "sleeping for " << secs << " seconds..."  << endl;
-    PutToSleep(secs);
-
-    char received[MAX_STRING_LEN];
-    if (xQueueReceive(stringQueue, &received, 0)) { // do not block if no items
-      mySerial << "got next item from queue: " << received << endl;
-    }
-}
-
-
-// this gets called every 100ms
-void every100() {
-    check_buttons();
 }
 
 void every1000() {

@@ -32,13 +32,12 @@ Add permissions to access serial port /dev/ttyUSB0
 | GPIO18 | DHT11 data | Temperature and humidity |
 | GPIO16 | HX711 DT (DOUT) | Load cell data |
 | GPIO4 | HX711 SCK | Load cell clock |
-| GPIO21 | Button 1 (to 3.3V) | External pull-down resistor; pressed = HIGH. See below |
 
 The pin numbers are defined at the top of `beescale_arduino/beescale_arduino.ino`.
 
 **Do not connect the ESP32 and SIM7000G power pins together** when both boards are powered separately (e.g. both on USB). The modem draws current spikes of up to ~2 A when transmitting; with the supplies tied together the ESP32 browns out and gets stuck in a reset loop (`rst:0x10 (RTCWDT_RTC_RESET)` with garbled serial output). Only GND, RX and TX go between the boards. A single supply for both boards must handle the modem's 2 A peaks.
 
-**Button 1 (GPIO21):** the button connects GPIO21 to 3.3V, and a pull-down resistor keeps it LOW otherwise. The code acts on the HIGH→LOW change, i.e. when the button is **released**: the ESP32 then goes into deep sleep for 10 seconds (`button1pressed()` → `PutToSleep(10)`). It then wakes up through a full restart. The boot counter in RTC memory is incremented, so the scale is not tared again. This is a test of the sleep cycle, not a power-off.
+**Resetting the weight to zero (tare):** the scale is tared only on a cold boot. Remove everything from the scale and press the ESP32's EN/RST button (or power-cycle it). After a crash or watchdog reset the stored zero (kept in RTC memory) is reused, so the hive's weight is not mistaken for zero.
 
 ### Talking to the SIM7000G from Linux
 
