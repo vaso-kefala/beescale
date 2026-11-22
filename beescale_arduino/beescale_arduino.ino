@@ -12,9 +12,14 @@
 #define THINGSBOARD_HOST "34.28.15.96"
 #define THINGSBOARD_PORT "8080"
 
+// How often to read sensors and send telemetry. Kept short while testing;
+// raise it (e.g. 900 = 15 min) for deployment to save SIM data volume.
+#define SEND_INTERVAL_SECONDS 30
+
 
 #define DEBUG
 
+// ESP32 side of the modem UART (Serial2): GPIO32 <- SIM7000G T, GPIO33 -> SIM7000G R
 #define MODEM_RX_PIN 32
 #define MODEM_TX_PIN 33
 
@@ -24,7 +29,8 @@
 // HX711 circuit wiring
 #define LOADCELL_DOUT_PIN 16
 #define LOADCELL_SCK_PIN 4
-// Control buttons
+// Control buttons. Button 1 goes to 3.3V with an external pull-down (pressed = HIGH).
+// Releasing it (HIGH->LOW) puts the ESP32 in deep sleep for 10 s (see button1pressed())
 #define BUTTON1_PIN 21
 
 
@@ -134,7 +140,7 @@ void tick() {
     static long previous_m = millis(); // this gets called once
     static long countdown100 = 100;
     static long countdown1000 = 1000;
-    static long countdownMinute = 30;
+    static long countdownMinute = SEND_INTERVAL_SECONDS;
 
     long m = millis();
     long ellapsed = m - previous_m;
@@ -153,7 +159,7 @@ void tick() {
         countdownMinute --;
         if (countdownMinute < 0) {
             everyMinute();
-            countdownMinute = 30;
+            countdownMinute = SEND_INTERVAL_SECONDS;
         }
     }
 }
@@ -200,10 +206,9 @@ void loop() {
 
 void setup() {
     Serial.begin(115200);
-    ResumeAfterSleep();
-    // prepare sensor powering pin
+    // prepare sensor powering pin before ResumeAfterSleep() powers the sensors and tares
     pinMode(SENSOR_POWER_PIN, OUTPUT);
-    StartSensors();
+    ResumeAfterSleep();  // also calls StartSensors()
     // 'connect' with GSM modem
     Serial2.begin(115200, SERIAL_8N1, MODEM_RX_PIN, MODEM_TX_PIN);
     
@@ -236,7 +241,7 @@ void everyMinute() {
     mySerial << "\na minute has passed" << endl;
     //delay(1);  // give some time to circuit and sensors to stabilize
 
-    StaticJsonDocument<200> json_doc;
+    JsonDocument json_doc;
     
     if (SensorsUP) {
         json_doc["weight"] = -read_weight();

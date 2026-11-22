@@ -1,127 +1,146 @@
 #include "Arduino.h"
 #include <Regexp.h>
 
+#define RX_BUFFER_SIZE 512
+#define POLL_DELAY_MSEC 100
 
-int receive(char* buffer, int buffer_size, HardwareSerial& modem_serial, int delay_msec = 200) {
-  int read_count = 0;
-
-  delay(delay_msec);
-  while (read_count < buffer_size && modem_serial.available()) {
-    buffer[read_count] = char(modem_serial.read());
-    read_count ++;
-  }
-  
-  return read_count;
+// Drop anything the modem sent earlier (late replies, URCs) so it can't
+// satisfy the next expectation by accident.
+void flush_input(HardwareSerial& modem_serial) {
+  while (modem_serial.available())
+    Serial.print(char(modem_serial.read()));
 }
 
 /**
- * @brief send_command
- * @param command
- * @param modem_serial
- * @param expect_expression
- * @param total_delay_msec
+ * @brief Send a command (may be empty) and wait until the modem's reply matches
+ *        a Lua-style pattern (see the Regexp library).
  *
- * @return 1 in case total_delay was exceeded without a match, 0 in case we got a positive matching
+ * Fails early if the modem answers ERROR (and the pattern did not match).
+ * Pass an empty expect_expression to send without waiting.
+ *
+ * @return 0 on match, 1 on timeout/ERROR/pattern error
  */
-int send_command(char* command, HardwareSerial& modem_serial, char* expect_expression="", float total_delay_msec=1000) {
-  Serial.print("sending: ");
-  Serial.println(command);
+int send_command(const char* command, HardwareSerial& modem_serial,
+                 const char* expect_expression = "", unsigned long total_delay_msec = 1000) {
+  flush_input(modem_serial);
+
+  if (command[0] != '\0') {
+    Serial.print("sending: ");
+    Serial.println(command);
+    modem_serial.print(command);
+  }
+
+  if (expect_expression[0] == '\0')  // nothing to wait for
+    return 0;
+
   Serial.print("expecting: ");
   Serial.println(expect_expression);
 
-  char* expect_string = "OK";
-  
-  modem_serial.print(command);
-
-  if (expect_expression == "") // nothing to do
-    return 0;
-
-#define BUFFER_SIZE 100
-#define DEFAULT_DELAY 200
-  char read_count = 0;
-  char buffer[BUFFER_SIZE];
-
-
-  int delayed_so_far = 0;
+  char buffer[RX_BUFFER_SIZE];
   int read_so_far = 0;
+  buffer[0] = 0;
+  unsigned long start = millis();
 
-  while (delayed_so_far  < total_delay_msec) {
+  while (millis() - start < total_delay_msec) {
+    delay(POLL_DELAY_MSEC);
+    bool got_data = false;
+    while (modem_serial.available()) {
+      if (read_so_far >= RX_BUFFER_SIZE - 1) {
+        // keep the newest half of the buffer
+        int keep = RX_BUFFER_SIZE / 2;
+        memmove(buffer, buffer + read_so_far - keep, keep);
+        read_so_far = keep;
+      }
+      buffer[read_so_far++] = char(modem_serial.read());
+      got_data = true;
+    }
+    buffer[read_so_far] = 0;
+    if (!got_data)
+      continue;
 
-    read_so_far += receive(&buffer[read_so_far], BUFFER_SIZE-read_so_far-1, modem_serial, DEFAULT_DELAY); // -1 to accomodate for the end of the string character
-    buffer[read_so_far] = 0; // mark the end of the string
-    delayed_so_far += DEFAULT_DELAY;
-    
     MatchState ms;
-    ms.Target (buffer, read_so_far);
+    ms.Target(buffer, read_so_far);
     char match_result = ms.Match(expect_expression);
 
     if (match_result == REGEXP_MATCHED) {
-        mySerial << "matched expression '" << expect_expression << "'\n";
-      Serial.println(expect_expression);
+      mySerial << "matched '" << expect_expression << "'\n";
       return 0;
-    } else
-    if (match_result == REGEXP_NOMATCH) {
-      Serial.print(".");
-      continue;
-    } else {
-      Serial.println("MATCH ERROR. Breaking out of 'expect' loop");
-      // break;
+    }
+    if (match_result != REGEXP_NOMATCH) {
+      mySerial << "pattern error in '" << expect_expression << "'\n";
+      return 1;
+    }
+    if (strstr(buffer, "ERROR") != NULL || strstr(buffer, "CONNECT FAIL") != NULL) {
+      mySerial << "modem error. Expected '" << expect_expression << "' but got '" << buffer << "'\n";
       return 1;
     }
   }
 
-  // delayed_so_far >= total_delay_msec
-  mySerial << "timeout expired with no match." << "Expected: " << "'" << expect_expression << "' but got '" << buffer << "'\n";
+  mySerial << "timeout. Expected '" << expect_expression << "' but got '" << buffer << "'\n";
   return 1;
 }
 
-// eg. packet: {temperature:25}
-void send_metrics(char* json_data) {
+// Open GPRS + TCP, POST json_data to ThingsBoard, wait for the HTTP reply, tear down.
+// eg. json_data: {"temperature":25}
+// returns true if ThingsBoard answered HTTP 200
+bool send_metrics(const char* json_data) {
+  char buffer[600];
+  bool ok = false;
 
-  int data_length = strlen(json_data);
-#define BUFFER_SIZE 1000
-
-  char buffer[BUFFER_SIZE];
-
-  
-  int result = send_command("AT\r", Serial2, "OK", 1000);
-  if (result != 0) {
-      Serial.println("Error. Can't talk to the modem. Plain 'AT' failed");
-      return;
+  if (send_command("AT\r", Serial2, "OK", 2000) != 0) {
+    Serial.println("Error. Can't talk to the modem. Plain 'AT' failed");
+    return false;
   }
 
+  // reset any IP session left over from an interrupted earlier attempt
+  send_command("AT+CIPSHUT\r", Serial2, "SHUT OK", 10000);
 
-  send_command("AT+COPS?\r", Serial2, "OK", 1000);
-  send_command("AT+CFUN=1\r", Serial2, "OK", 1000);
-  send_command("AT+CPIN?\r", Serial2, "OK", 1000);
-  send_command("AT+CGREG?\r", Serial2, "OK", 1000);
+  if (send_command("AT+CPIN?\r", Serial2, "READY", 5000) != 0) {
+    Serial.println("Error. SIM not ready");
+    return false;
+  }
+  send_command("AT+CFUN=1\r", Serial2, "OK", 10000);
+  // registered: 1 = home, 5 = roaming ('+' must be escaped in Lua patterns)
+  if (send_command("AT+CGREG?\r", Serial2, "%+CGREG: %d,[15]", 5000) != 0) {
+    Serial.println("Error. Not registered on the network");
+    return false;
+  }
+  send_command("AT+CPSI?\r", Serial2, "OK", 2000);  // informational
 
-  send_command("AT+CPSI?\r", Serial2, "OK", 1000);
-  
-  send_command("AT+CSTT=\"sensor.net\",\"\",\"\"\r", Serial2, "OK", 10000);
-  send_command("AT+CIICR\r", Serial2, "OK", 8000);
-  send_command("AT+CIFSR\r", Serial2, "%d%d?%d?%.%d%d?%d?%.%d%d?%d?%.%d%d?%d?", 4000);  // match IP address
+  do {
+    if (send_command("AT+CSTT=\"sensor.net\",\"\",\"\"\r", Serial2, "OK", 10000) != 0) break;
+    if (send_command("AT+CIICR\r", Serial2, "OK", 60000) != 0) break;
+    if (send_command("AT+CIFSR\r", Serial2, "%d+%.%d+%.%d+%.%d+", 5000) != 0) break;  // IP address
 
-  sprintf(buffer, "AT+CIPSTART=\"TCP\",\"%s\"," THINGSBOARD_PORT "\r", THINGSBOARD_HOST);
-  send_command(buffer, Serial2, "CONNECT", 4000 + 4000);
-  
-  send_command("AT+cipsend\r", Serial2, ">", 2000);
-  
-  sleep(0.5);
+    snprintf(buffer, sizeof(buffer), "AT+CIPSTART=\"TCP\",\"%s\",%s\r", THINGSBOARD_HOST, THINGSBOARD_PORT);
+    if (send_command(buffer, Serial2, "CONNECT OK", 30000) != 0) break;
 
-  sprintf(buffer, "POST /api/v1/%s/telemetry HTTP/1.1\r\n", DEVICE_TOKEN);
-  send_command(buffer, Serial2);
-  sprintf(buffer, "Host: " THINGSBOARD_HOST "\r\n");
-  send_command(buffer, Serial2);  
-  sprintf(buffer, "Content-Type:application/json\r\n");
-  send_command(buffer, Serial2);
-  sprintf(buffer, "Content-Length: %d\r\n\r\n", data_length); // two cr/nl characters
-  send_command(buffer, Serial2);
-  sprintf(buffer, "%s\x1a", json_data);
+    if (send_command("AT+CIPSEND\r", Serial2, ">", 5000) != 0) break;
 
-  send_command(buffer, Serial2);  
+    // whole request in one go, terminated by Ctrl-Z
+    snprintf(buffer, sizeof(buffer),
+             "POST /api/v1/%s/telemetry HTTP/1.1\r\n"
+             "Host: %s\r\n"
+             "Content-Type: application/json\r\n"
+             "Content-Length: %d\r\n"
+             "Connection: close\r\n"
+             "\r\n"
+             "%s\x1a",
+             DEVICE_TOKEN, THINGSBOARD_HOST, (int)strlen(json_data), json_data);
+    if (send_command(buffer, Serial2, "SEND OK", 15000) != 0) break;
 
-  
-  send_command("AT+CIPCLOSE\r", Serial2, "OK", 1000);
-  send_command("AT+CIPSHUT\r", Serial2, "OK", 1000);
+    // wait for ThingsBoard's answer
+    if (send_command("", Serial2, "HTTP/1%.%d 200", 20000) != 0) {
+      Serial.println("Error. No HTTP 200 from ThingsBoard");
+      break;
+    }
+    ok = true;
+    send_command("", Serial2, "CLOSED", 5000);  // server closes (Connection: close)
+  } while (false);
+
+  send_command("AT+CIPCLOSE\r", Serial2, "OK", 2000);  // ERROR is fine if already closed
+  send_command("AT+CIPSHUT\r", Serial2, "SHUT OK", 10000);
+
+  Serial.println(ok ? "telemetry sent OK" : "telemetry FAILED");
+  return ok;
 }
