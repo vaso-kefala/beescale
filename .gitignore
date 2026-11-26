@@ -1,3 +1,10 @@
 **/.qtc*
-red_weight/
 
+# Qt Creator project files
+*.creator
+*.creator.user*
+*.cflags
+*.cxxflags
+*.config
+*.files
+*.includes
